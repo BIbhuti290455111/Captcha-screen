@@ -1,7 +1,7 @@
 "use client";
 
 import Script from "next/script";
-import { useState, useTransition, useEffect } from "react";
+import { useState, useTransition, useEffect, useRef, useCallback } from "react";
 import { verifyCaptcha } from "./api/captcha-verify";
 
 type Status = { success: boolean | null; message: string };
@@ -17,54 +17,46 @@ declare global {
 export default function Home() {
   const [status, setStatus] = useState<Status>({ success: null, message: "" });
   const [isPending, startTransition] = useTransition();
+  const [showResubmitButton, setShowResubmitButton] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const processingRef = useRef(false);
 
-    const token = new FormData(e.currentTarget).get("cf-turnstile-response");
+  const handleCaptchaSuccess = useCallback((token: string) => {
+    if (processingRef.current || !token) return;
 
-    if (typeof token !== "string" || !token) {
-      setStatus({ success: false, message: "Please complete the captcha." });
-      return;
-    }
+    processingRef.current = true;
+    setShowResubmitButton(false);
 
     startTransition(async () => {
-      const result = await verifyCaptcha(token);
+      try {
+        const result = await verifyCaptcha(token);
 
-      if (result.success) {
-        setStatus({ success: true, message: "" });
-        window.ReactNativeWebView?.postMessage("captcha:submitted");
-      } else {
+        if (result.success) {
+          setStatus({ success: true, message: "" });
+          window.ReactNativeWebView?.postMessage("captcha:submitted");
+        } else {
+          setStatus({
+            success: false,
+            message:
+              result["error-codes"]?.join(", ") ?? "Verification failed.",
+          });
+
+          window.ReactNativeWebView?.postMessage("captcha:failed");
+          setShowResubmitButton(true);
+        }
+      } catch {
         setStatus({
           success: false,
-          message: result["error-codes"]?.join(", ") ?? "Verification failed.",
+          message: "Something went wrong. Please try again.",
         });
+
         window.ReactNativeWebView?.postMessage("captcha:failed");
+        setShowResubmitButton(true);
+      } finally {
+        processingRef.current = false;
       }
-
-      // Tokens are single-use, so get a fresh one for the next attempt
-      window.turnstile?.reset();
     });
-  };
-
-  const handleCaptchaSuccess = (token: string) => {
-    startTransition(async () => {
-      const result = await verifyCaptcha(token);
-
-      if (result.success) {
-        setStatus({ success: true, message: "" });
-        window.ReactNativeWebView?.postMessage("captcha:submitted");
-      } else {
-        setStatus({
-          success: false,
-          message: result["error-codes"]?.join(", ") ?? "Verification failed.",
-        });
-        window.ReactNativeWebView?.postMessage("captcha:failed");
-      }
-
-      window.turnstile?.reset();
-    });
-  };
+  }, []);
 
   useEffect(() => {
     window.onCaptchaSuccess = handleCaptchaSuccess;
@@ -72,7 +64,14 @@ export default function Home() {
     return () => {
       delete window.onCaptchaSuccess;
     };
-  }, []);
+  }, [handleCaptchaSuccess]);
+
+  const handleRetry = () => {
+    setStatus({ success: null, message: "" });
+    setShowResubmitButton(false);
+    processingRef.current = false;
+    window.turnstile?.reset();
+  };
 
   return (
     <div className="flex flex-col bg-white min-h-screen justify-start items-center">
@@ -81,7 +80,7 @@ export default function Home() {
         strategy="afterInteractive"
       />
 
-      <form onSubmit={handleSubmit} className="bg-white p-5">
+      <div className="bg-white p-5">
         <h1 style={{ color: "#333", marginBottom: "15px", fontWeight: "bold" }}>
           SYNERGY SKILLS
         </h1>
@@ -102,22 +101,24 @@ export default function Home() {
             data-callback="onCaptchaSuccess"
           />
 
-          {/* <button
-            type="submit"
-            disabled={isPending}
-            style={{
-              padding: "12px",
-              backgroundColor: "#f48120",
-              color: "white",
-              border: "none",
-              borderRadius: "4px",
-              fontSize: "16px",
-              cursor: isPending ? "not-allowed" : "pointer",
-              opacity: isPending ? 0.7 : 1,
-            }}
-          >
-            {isPending ? "Verifying..." : "Submit Captcha"}
-          </button> */}
+          {showResubmitButton && (
+            <button
+              type="submit"
+              onClick={handleRetry}
+              style={{
+                padding: "12px",
+                backgroundColor: "#f48120",
+                color: "white",
+                border: "none",
+                borderRadius: "4px",
+                fontSize: "16px",
+                cursor: isPending ? "not-allowed" : "pointer",
+                opacity: isPending ? 0.7 : 1,
+              }}
+            >
+              Retry CAPTCHA
+            </button>
+          )}
 
           {status.success === true && (
             <p style={{ color: "green" }}>Form submitted successfully!</p>
@@ -128,7 +129,7 @@ export default function Home() {
             </p>
           )}
         </div>
-      </form>
+      </div>
     </div>
   );
 }
