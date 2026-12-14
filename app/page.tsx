@@ -1,7 +1,7 @@
 "use client";
 
 import Script from "next/script";
-import { useState, useTransition } from "react";
+import { useState, useTransition, useEffect } from "react";
 import { verifyCaptcha } from "./api/captcha-verify";
 
 type Status = { success: boolean | null; message: string };
@@ -10,6 +10,7 @@ declare global {
   interface Window {
     turnstile?: { reset: () => void };
     ReactNativeWebView?: { postMessage: (message: string) => void };
+    onCaptchaSuccess?: (token: string) => void;
   }
 }
 
@@ -46,22 +47,44 @@ export default function Home() {
     });
   };
 
+  const handleCaptchaSuccess = (token: string) => {
+    startTransition(async () => {
+      const result = await verifyCaptcha(token);
+
+      if (result.success) {
+        setStatus({ success: true, message: "" });
+        window.ReactNativeWebView?.postMessage("captcha:submitted");
+      } else {
+        setStatus({
+          success: false,
+          message: result["error-codes"]?.join(", ") ?? "Verification failed.",
+        });
+        window.ReactNativeWebView?.postMessage("captcha:failed");
+      }
+
+      window.turnstile?.reset();
+    });
+  };
+
+  useEffect(() => {
+    window.onCaptchaSuccess = handleCaptchaSuccess;
+
+    return () => {
+      delete window.onCaptchaSuccess;
+    };
+  }, []);
+
   return (
-    <div className="flex flex-col bg-white min-h-screen justify-center items-center">
+    <div className="flex flex-col bg-white min-h-screen justify-start items-center">
       <Script
         src="https://challenges.cloudflare.com/turnstile/v0/api.js"
         strategy="afterInteractive"
       />
 
-      <form
-        onSubmit={handleSubmit}
-        style={{
-          border: "1px solid #ddd",
-          borderRadius: "8px",
-          padding: "20px",
-          backgroundColor: "#f9f9f9",
-        }}
-      >
+      <form onSubmit={handleSubmit} className="bg-white p-5">
+        <h1 style={{ color: "#333", marginBottom: "15px", fontWeight: "bold" }}>
+          SYNERGY SKILLS
+        </h1>
         <h2 style={{ color: "#333", marginBottom: "15px" }}>
           🎯 Captcha Verification
         </h2>
@@ -76,9 +99,10 @@ export default function Home() {
             data-sitekey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
             data-theme="light"
             data-size="normal"
+            data-callback="onCaptchaSuccess"
           />
 
-          <button
+          {/* <button
             type="submit"
             disabled={isPending}
             style={{
@@ -93,7 +117,7 @@ export default function Home() {
             }}
           >
             {isPending ? "Verifying..." : "Submit Captcha"}
-          </button>
+          </button> */}
 
           {status.success === true && (
             <p style={{ color: "green" }}>Form submitted successfully!</p>
