@@ -80,7 +80,7 @@ export default function Home() {
         strategy="afterInteractive"
       />
 
-      <div className="bg-white p-5">
+      <div className="bg-white px-5 py-10">
         <h1 style={{ color: "#333", marginBottom: "15px", fontWeight: "bold" }}>
           SYNERGY SKILLS
         </h1>
